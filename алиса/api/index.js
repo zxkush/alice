@@ -19,13 +19,10 @@ export default async function handler(req, res) {
   try {
     const apiKey = process.env.GEMINI_API_KEY;
     const host = ['generativelanguage', 'googleapis', 'com'].join('.');
-    const models = ['gemini-3.8-flash-lite', 'gemini-3.8-flash'];
-    let reply = '';
+    const models = ['gemini-3.8-flash-lite', 'gemini-3.8-flash', 'gemini-2.5-flash-lite'];
 
-    for (const model of models) {
-      const path = `/v1beta/models/${model}:generateContent?key=${apiKey}`;
-      const url = 'https://' + host + path;
-
+    const requests = models.map(async (model) => {
+      const url = `https://${host}/v1beta/models/${model}:generateContent?key=${apiKey}`;
       const response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -38,12 +35,12 @@ export default async function handler(req, res) {
       });
 
       const data = await response.json();
-      if (data?.candidates?.[0]?.content?.parts?.[0]?.text) {
-        reply = data.candidates[0].content.parts[0].text;
-        break;
-      }
-      reply = data?.error?.message || 'Серверы Гугла перегружены, попробуй через минуту.';
-    }
+      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!text) throw new Error(data?.error?.message || 'Empty');
+      return text;
+    });
+
+    let reply = await Promise.any(requests);
 
     if (reply.length > 900) {
       reply = reply.slice(0, 900) + '...';
@@ -57,10 +54,11 @@ export default async function handler(req, res) {
       },
     });
   } catch (error) {
+    const firstErr = error?.errors?.[0]?.message || error.message || 'Серверы Гугла перегружены';
     return res.status(200).json({
       version,
       response: {
-        text: 'Ошибка связи с сервером. Попробуй еще раз.',
+        text: firstErr,
         end_session: false,
       },
     });
