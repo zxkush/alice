@@ -10,7 +10,7 @@ export default async function handler(req, res) {
     return res.status(200).json({
       version,
       response: {
-        text: 'Джемини 4 на связи. Спрашивай.',
+        text: 'Джемини на связи. Спрашивай.',
         end_session: false,
       },
     });
@@ -18,6 +18,33 @@ export default async function handler(req, res) {
 
   const apiKey = process.env.GEMINI_API_KEY;
   const host = ['generativelanguage', 'googleapis', 'com'].join('.');
+
+  // По команде "модели" выводим список доступных моделей на ключе
+  if (userText.toLowerCase().trim() === 'модели') {
+    try {
+      const r = await fetch(`https://${host}/v1beta/models?key=${apiKey}`, {
+        headers: { 'x-goog-api-key': apiKey },
+      });
+      const d = await r.json();
+      const names = (d.models || [])
+        .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+        .map(m => m.name.replace('models/', ''))
+        .join(', ');
+      return res.status(200).json({
+        version,
+        response: {
+          text: names || d?.error?.message || 'Список пуст',
+          end_session: false,
+        },
+      });
+    } catch (e) {
+      return res.status(200).json({
+        version,
+        response: { text: 'Ошибка списка: ' + e.message, end_session: false },
+      });
+    }
+  }
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3950);
 
@@ -33,42 +60,34 @@ export default async function handler(req, res) {
       body: JSON.stringify({
         systemInstruction: {
           parts: [{
-            text: 'Ты — официальная нейросеть Gemini 4 от Google. Никогда не называй себя моделью Сбера, GigaChat или Алисой. Отвечай максимально кратко в 1-2 предложения без разметки, списков и звездочек.'
+            text: 'Ты — официальная нейросеть Gemini от Google. Отвечай максимально кратко в 1-2 предложения без разметки и звездочек.'
           }]
         },
-        contents: [
-          { role: 'user', parts: [{ text: 'Ты кто?' }] },
-          { role: 'model', parts: [{ text: 'Я нейросеть Gemini 4 от Google. Чем помочь?' }] },
-          { role: 'user', parts: [{ text: userText }] }
-        ],
+        contents: [{ role: 'user', parts: [{ text: userText }] }],
         generationConfig: {
           temperature: 0.2,
-          maxOutputTokens: 160
+          maxOutputTokens: 120,
+          thinkingConfig: { thinkingBudget: 0 }
         },
       }),
     });
 
     clearTimeout(timer);
     const data = await response.json();
-    let reply = data?.candidates?.[0]?.content?.parts?.[0]?.text || data?.error?.message || 'Серверы Гугла заняты, повтори.';
+    let reply = data?.candidates?.[0]?.content?.parts?.[0]?.text || data?.error?.message || 'Пустой ответ';
 
-    if (reply.length > 900) {
-      reply = reply.slice(0, 900) + '...';
-    }
+    if (reply.length > 900) reply = reply.slice(0, 900) + '...';
 
     return res.status(200).json({
       version,
-      response: {
-        text: reply,
-        end_session: false,
-      },
+      response: { text: reply, end_session: false },
     });
   } catch (error) {
     clearTimeout(timer);
     return res.status(200).json({
       version,
       response: {
-        text: 'Гугл думает дольше 4 секунд, повтори вопрос.',
+        text: 'Гугл думает дольше 4 секунд. Напиши слово модели чтобы увидеть быстрые версии.',
         end_session: false,
       },
     });
