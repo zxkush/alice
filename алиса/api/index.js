@@ -1,7 +1,3 @@
-import { GoogleGenAI } from '@google/genai';
-
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(200).send('OK');
@@ -21,15 +17,23 @@ export default async function handler(req, res) {
   }
 
   try {
-    const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: userText,
-      config: {
-        systemInstruction: 'Отвечай максимально кратко, по делу, без markdown-разметки, списков и звездочек. Твой ответ озвучит голосовая колонка, уложись в 2-3 предложения.',
-      },
+    const apiKey = process.env.GEMINI_API_KEY;
+    const url = `https://googleapis.com{apiKey}`;
+
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: 'Отвечай максимально кратко, по делу, без markdown-разметки, списков и звездочек. Твой ответ озвучит голосовая колонка, уложись в 2-3 предложения.' }]
+        },
+        contents: [{ parts: [{ text: userText }] }]
+      }),
     });
 
-    let reply = response.text || 'Не смог придумать ответ.';
+    const data = await response.json();
+    let reply = data?.candidates?.[0]?.content?.parts?.[0]?.text || 'Не смог придумать ответ.';
+
     if (reply.length > 900) {
       reply = reply.slice(0, 900) + '...';
     }
