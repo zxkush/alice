@@ -18,33 +18,32 @@ export default async function handler(req, res) {
 
   try {
     const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      return res.status(200).json({
-        version,
-        response: {
-          text: 'Ключ GEMINI_API_KEY не найден в настройках Vercel.',
-          end_session: false,
-        },
-      });
-    }
-
     const host = ['generativelanguage', 'googleapis', 'com'].join('.');
-    const path = `/v1beta/models/gemini-3.8-flash:generateContent?key=${apiKey}`;
-    const url = 'https://' + host + path;
+    const models = ['gemini-3.8-flash-lite', 'gemini-3.8-flash'];
+    let reply = '';
 
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: 'Отвечай максимально кратко, по делу, без markdown-разметки, списков и звездочек. Твой ответ озвучит голосовая колонка, уложись в 2-3 предложения.' }]
-        },
-        contents: [{ parts: [{ text: userText }] }]
-      }),
-    });
+    for (const model of models) {
+      const path = `/v1beta/models/${model}:generateContent?key=${apiKey}`;
+      const url = 'https://' + host + path;
 
-    const data = await response.json();
-    let reply = data?.candidates?.[0]?.content?.parts?.[0]?.text || data?.error?.message || 'Пустой ответ от Гугла';
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: 'Отвечай максимально кратко, по делу, без markdown-разметки, списков и звездочек. Твой ответ озвучит голосовая колонка, уложись в 2-3 предложения.' }]
+          },
+          contents: [{ parts: [{ text: userText }] }]
+        }),
+      });
+
+      const data = await response.json();
+      if (data?.candidates?.[0]?.content?.parts?.[0]?.text) {
+        reply = data.candidates[0].content.parts[0].text;
+        break;
+      }
+      reply = data?.error?.message || 'Серверы Гугла перегружены, попробуй через минуту.';
+    }
 
     if (reply.length > 900) {
       reply = reply.slice(0, 900) + '...';
@@ -61,7 +60,7 @@ export default async function handler(req, res) {
     return res.status(200).json({
       version,
       response: {
-        text: 'Ошибка связи с сервером: ' + error.message,
+        text: 'Ошибка связи с сервером. Попробуй еще раз.',
         end_session: false,
       },
     });
