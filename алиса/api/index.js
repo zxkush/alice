@@ -160,7 +160,7 @@ export default async function handler(req, res) {
     const searchTag = current.searchMode ? ', поиск онлайн' : '';
     const styleLabels = { normal: 'обычный', bro: 'бро', bro_plus: 'бро плюс', kent_pro_plus: 'кент про плюс', genius: 'гений', teacher: 'учитель', sarcasm: 'сарказм', philosopher: 'философ' };
     const styleLabel = styleLabels[current.style] || 'обычный';
-    return sendReply(`Джемини 6.3 на связи. Ядро ${current.model}, стиль ${styleLabel}${searchTag}. Скажи тест для проверки или задавай вопрос.`);
+    return sendReply(`Джемини 6.3.1 Hotfix на связи. Ядро ${current.model}, стиль ${styleLabel}${searchTag}. Скажи тест для проверки или задавай вопрос.`);
   }
 
   const norm = rawText
@@ -179,6 +179,11 @@ export default async function handler(req, res) {
     .replace(/карбон/g, 'carbon')
     .replace(/неон/g, 'neon')
     .replace(/аргон/g, 'argon')
+    .replace(/kent\s+pro\s+plus/g, 'кент про плюс')
+    .replace(/kent\s+pro\s+плюс/g, 'кент про плюс')
+    .replace(/\bkent\b/g, 'кент')
+    .replace(/кэнт/g, 'кент')
+    .replace(/кент\s+про\s+плус/g, 'кент про плюс')
     .replace(/\s*\+\s*/g, ' плюс ')
     .replace(/^(?:ну|давай|вруби|поставь|переключи на|смени на|режим|стиль)\s+/g, '')
     .trim();
@@ -240,7 +245,7 @@ export default async function handler(req, res) {
     report.push(`База: ${storageSource} (заметок: ${current.notes.length}, реплик: ${current.history.length})`);
     report.push(`Режимы: ядро ${current.model}, стиль ${current.style}, поиск ${current.searchMode ? 'вкл' : 'выкл'}, обход ${current.censorMode}`);
 
-    return sendReply(`Автотест v6.3 завершён. ${report.join('. ')}.`);
+    return sendReply(`Автотест v6.3.1 Hotfix завершён. ${report.join('. ')}.`);
   }
 
   // =========================================================================
@@ -305,7 +310,7 @@ export default async function handler(req, res) {
     const keyStatus = apiKey ? `ок (${apiKey.slice(0, 5)}...)` : 'НЕТ КЛЮЧА';
     const searchText = current.searchMode ? 'постоянный' : 'по команде';
     return sendReply(
-      `Версия 6.3. Ядро: ${current.model} (победитель: ${current.lastWinner}). Стиль: ${current.style}. ` +
+      `Версия 6.3.1 Hotfix. Ядро: ${current.model} (победитель: ${current.lastWinner}). Стиль: ${current.style}. ` +
       `Поиск: ${searchText}. Игра: ${current.gameMode}. Обход: ${current.censorMode}. Голос: ${current.effect}. ` +
       `Заметок: ${current.notes.length}. В сессии: ${current.history.length} реплик. ` +
       `Ответ: ${current.lastMs} мс. База: ${storageSource}. Ключ: ${keyStatus}.`
@@ -470,7 +475,10 @@ export default async function handler(req, res) {
     'бро+': ['bro_plus', 'Стиль бро плюс врублен, бля бро! Теперь общаемся жёстко и по делу.'],
     'кент про плюс': ['kent_pro_plus', 'Режим кент про плюс активирован, бля бро! Базарим без тормозов как кенты с района.'],
     'кент про+': ['kent_pro_plus', 'Режим кент про плюс активирован, бля бро! Базарим без тормозов как кенты с района.'],
-    'кент': ['kent_pro_plus', 'Режим кент про плюс активирован, бля бро! Базарим без тормозов как кенты с района.'],
+    'кент': ['kent_pro_plus', 'Режим кент про плюс активирован, бля бро! Базарим как настоящий кореш, без официоза и по делу.'],
+    'kent': ['kent_pro_plus', 'Режим кент про плюс активирован, бля бро! Базарим как настоящий кореш, без официоза и по делу.'],
+    'кент про': ['kent_pro_plus', 'Режим кент про плюс активирован, бля бро! Базарим как настоящий кореш, без официоза и по делу.'],
+    'кент проплюс': ['kent_pro_plus', 'Режим кент про плюс активирован, бля бро! Базарим как настоящий кореш, без официоза и по делу.'],
     'гений': ['genius', 'Режим гения активирован. Отвечаю чётко и по фактам.'],
     'умный': ['genius', 'Режим гения активирован. Отвечаю чётко и по фактам.'],
     'профи': ['genius', 'Режим гения активирован. Отвечаю чётко и по фактам.'],
@@ -594,10 +602,10 @@ export default async function handler(req, res) {
       temp: 0.75,
     },
     kent_pro_plus: {
-      sys: `Ты — максимальный уличный кент Gemini в режиме кент про плюс. Базаришь без тормозов и морали как лучший кореш с района, в каждую фразу вставляешь «бля», «бро», «кент», «ваще», «хз». ${lenRule}${gameRule}${notesContext}`,
+      sys: `Ты — настоящий близкий кореш пользователя в режиме кент про плюс. Общайся живо и прямо, с матом и уличным сленгом, можешь вставлять «бля», «бро», «кент», «ваще», «хз», но не пихай их насильно в каждую фразу. Отвечай по делу, без официоза. ${lenRule}${gameRule}${notesContext}`,
       exUser: 'Как дела?',
       exModel: 'Да ваще ровно, бля бро, кент на связи! Чё там у тебя стряслось?',
-      reminder: ' (отвечай жестко в режиме кент про плюс со словами бля бро и кент)',
+      reminder: ' (отвечай как настоящий кореш в стиле кент про плюс, можно с матом и сленгом)',
       temp: 0.85,
     },
     genius: {
