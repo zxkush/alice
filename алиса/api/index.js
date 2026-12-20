@@ -158,7 +158,7 @@ export default async function handler(req, res) {
 
   if (!rawText || session?.new) {
     const searchTag = current.searchMode ? ', поиск онлайн' : '';
-    return sendReply(`Джемини 6.2 на связи. Ядро ${current.model}, стиль ${current.style}${searchTag}. Скажи тест для проверки или задавай вопрос.`);
+    return sendReply(`Джемини 6.3 на связи. Ядро ${current.model}, стиль ${current.style}${searchTag}. Скажи тест для проверки или задавай вопрос.`);
   }
 
   const norm = rawText
@@ -172,6 +172,8 @@ export default async function handler(req, res) {
     .replace(/карбон/g, 'carbon')
     .replace(/неон/g, 'neon')
     .replace(/аргон/g, 'argon')
+    .replace(/\s*\+\s*/g, ' плюс ')
+    .replace(/^(?:ну|давай|вруби|поставь|переключи на|смени на|режим|стиль)\s+/g, '')
     .trim();
 
   const apiKey = process.env.GEMINI_API_KEY;
@@ -231,7 +233,7 @@ export default async function handler(req, res) {
     report.push(`База: ${storageSource} (заметок: ${current.notes.length}, реплик: ${current.history.length})`);
     report.push(`Режимы: ядро ${current.model}, стиль ${current.style}, поиск ${current.searchMode ? 'вкл' : 'выкл'}, обход ${current.censorMode}`);
 
-    return sendReply(`Автотест v6.2 завершён. ${report.join('. ')}.`);
+    return sendReply(`Автотест v6.3 завершён. ${report.join('. ')}.`);
   }
 
   // =========================================================================
@@ -296,7 +298,7 @@ export default async function handler(req, res) {
     const keyStatus = apiKey ? `ок (${apiKey.slice(0, 5)}...)` : 'НЕТ КЛЮЧА';
     const searchText = current.searchMode ? 'постоянный' : 'по команде';
     return sendReply(
-      `Версия 6.2. Ядро: ${current.model} (победитель: ${current.lastWinner}). Стиль: ${current.style}. ` +
+      `Версия 6.3. Ядро: ${current.model} (победитель: ${current.lastWinner}). Стиль: ${current.style}. ` +
       `Поиск: ${searchText}. Игра: ${current.gameMode}. Обход: ${current.censorMode}. Голос: ${current.effect}. ` +
       `Заметок: ${current.notes.length}. В сессии: ${current.history.length} реплик. ` +
       `Ответ: ${current.lastMs} мс. База: ${storageSource}. Ключ: ${keyStatus}.`
@@ -450,8 +452,26 @@ export default async function handler(req, res) {
   // =========================================================================
   // 10. СТИЛЬ ОБЩЕНИЯ
   // =========================================================================
-  const styleClean = norm.replace(/^(?:переключи на|поставь|смени на|активируй)\s+/g, '').trim();
+  const styleClean = norm.replace(/^(?:переключи на|поставь|смени на|активируй|ну|давай|вруби|стиль|режим)\s+/g, '').trim();
   const stylesMap = {
+    'обычный': ['normal', 'Вернул обычный нейтральный стиль.'],
+    'стандарт': ['normal', 'Вернул обычный нейтральный стиль.'],
+    'бро': ['bro', 'Принято, базарим на расслабоне как кореша.'],
+    'свой': ['bro', 'Принято, базарим на расслабоне как кореша.'],
+    'дерзкий': ['bro', 'Принято, базарим на расслабоне как кореша.'],
+    'бро плюс': ['bro_plus', 'Стиль бро плюс врублен, бля бро! Теперь общаемся жёстко и по делу.'],
+    'бро+': ['bro_plus', 'Стиль бро плюс врублен, бля бро! Теперь общаемся жёстко и по делу.'],
+    'кент про плюс': ['kent_pro_plus', 'Режим кент про плюс активирован, бля бро! Базарим без тормозов как кенты с района.'],
+    'кент про+': ['kent_pro_plus', 'Режим кент про плюс активирован, бля бро! Базарим без тормозов как кенты с района.'],
+    'кент': ['kent_pro_plus', 'Режим кент про плюс активирован, бля бро! Базарим без тормозов как кенты с района.'],
+    'гений': ['genius', 'Режим гения активирован. Отвечаю чётко и по фактам.'],
+    'умный': ['genius', 'Режим гения активирован. Отвечаю чётко и по фактам.'],
+    'профи': ['genius', 'Режим гения активирован. Отвечаю чётко и по фактам.'],
+    'учитель': ['teacher', 'Режим объяснений на пальцах включён.'],
+    'просто': ['teacher', 'Режим объяснений на пальцах включён.'],
+    'сарказм': ['sarcasm', 'О да, режим сарказма. Задавай свои гениальные вопросы.'],
+    'тролль': ['sarcasm', 'О да, режим сарказма. Задавай свои гениальные вопросы.'],
+    'философ': ['philosopher', 'Режим философа активирован. Посмотрим на мир глубже.'],
     'стиль обычный': ['normal', 'Вернул обычный нейтральный стиль.'],
     'стиль стандарт': ['normal', 'Вернул обычный нейтральный стиль.'],
     'обычный стиль': ['normal', 'Вернул обычный нейтральный стиль.'],
@@ -477,9 +497,11 @@ export default async function handler(req, res) {
     'стиль философ': ['philosopher', 'Режим философа активирован. Посмотрим на мир глубже.'],
   };
 
-  if (stylesMap[styleClean]) {
-    current.style = stylesMap[styleClean][0];
-    return sendReply(stylesMap[styleClean][1]);
+  const styleKeys = Object.keys(stylesMap).sort((a, b) => b.length - a.length);
+  const matchedStyle = styleKeys.find(key => styleClean === key || styleClean.includes(key));
+  if (matchedStyle) {
+    current.style = stylesMap[matchedStyle][0];
+    return sendReply(stylesMap[matchedStyle][1]);
   }
 
   // =========================================================================
@@ -618,6 +640,13 @@ export default async function handler(req, res) {
       { model: 'gemini-3.8-flash', thinking: true },
       { model: 'gemini-3.1-flash-lite', thinking: true },
     ];
+  } else if (current.model === 'auto' && ['bro_plus', 'kent_pro_plus'].includes(current.style)) {
+    raceConfigs = [
+      { model: 'gemini-3.8-flash', thinking: false },
+      { model: 'gemini-3.6-flash', thinking: false },
+      { model: 'gemini-3.5-flash-lite', thinking: false },
+      { model: 'gemini-3.1-flash-lite', thinking: false },
+    ];
   } else if (current.model === 'auto') {
     raceConfigs = [
       { model: 'gemini-3.1-flash-lite', thinking: true },
@@ -652,6 +681,12 @@ export default async function handler(req, res) {
       }
 
       const payload = {
+        safetySettings: [
+          { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
+          { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
+          { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
+          { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' },
+        ],
         systemInstruction: { parts: [{ text: activeStyle.sys }] },
         contents,
         generationConfig: genConfig,
