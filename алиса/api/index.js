@@ -1,158 +1,170 @@
-// Версия 6.1 (beta test) — Яндекс Алиса + Gemini API
+const globalMemory = globalThis.__aliceMemoryV62 || (globalThis.__aliceMemoryV62 = {});
+
+function bypassCensor(text, mode = 'phonetic') {
+  if (!text || mode === 'off') return String(text || '');
+
+  if (mode === 'homoglyph') {
+    const homoglyphs = {
+      'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'у': 'y', 'х': 'x', 'к': 'k',
+      'А': 'A', 'Е': 'E', 'О': 'O', 'Р': 'P', 'С': 'C', 'У': 'Y', 'Х': 'X', 'К': 'K',
+      'б': '6', 'Б': '6', 'л': 'l', 'Л': 'L'
+    };
+    const badRoots = /(бля|сук|хуй|хуе|хуи|хуя|пизд|еба|ебл|ебн|ёб|муд|гандон|шлюх|залуп|дроч|хер|сра|говн|жоп)/i;
+    return String(text).split(/(\s+)/).map(token => {
+      if (!badRoots.test(token)) return token;
+      let out = '';
+      for (let i = 0; i < token.length; i++) {
+        const ch = token[i];
+        out += (homoglyphs[ch] && (i % 2 === 0 || 'аеорсухкАЕОРСУХК'.includes(ch))) ? homoglyphs[ch] : ch;
+      }
+      return out;
+    }).join('');
+  }
+
+  // Режим 'phonetic' (по умолчанию в v6.2): созвучные русские замены, которые не режет фильтр Яндекса <censored> и чисто читает колонка
+  const phoneticRules = [
+    [/([бБ])[лЛ][яЯ][дД][сС][кК]([а-яА-ЯёЁ]*)/g, 'млядск$2'],
+    [/([бБ])[лЛ][яЯ]([дД][ьЬ]|[тТ][ьЬ]|[дД][иИ]|[дД][еЕ]|[дД][уУ])/g, 'мля$2'],
+    [/([бБ])[лЛ][яЯ](?![а-яА-ЯёЁ])/g, 'мля'],
+    [/([нН])[аА][хХ][уУ][йЙ]/g, 'нафиг'],
+    [/([пП])[оО][хХ][уУ][йЙ]/g, 'пофиг'],
+    [/([оО]|[аА])[хХ][уУ][еЕ]([тТ][ьЬ]|[лЛ]|[вВ][шШ][а-яА-ЯёЁ]*|[нН][нН][а-яА-ЯёЁ]*)/g, 'охрене$2'],
+    [/([хХ])[уУ][йЙ][нН]([яЯ]|[иИ]|[юЮ]|[ёЁ][йЙ])/g, 'херн$2'],
+    [/([хХ])[уУ][йЙ](?![а-яА-ЯёЁ])/g, 'хрен'],
+    [/([хХ])[уУ][еЕ]([вВ][а-яА-ЯёЁ]*)/g, 'хрено$2'],
+    [/([пП])[иИ][зЗ][дД][еЕ][цЦ]/g, 'звездец'],
+    [/([пП])[иИ][зЗ][дД]([аА]|[уУ]|[ыЫ]|[оО][йЙ]|[еЕ][тТ][ьЬ]|[а-яА-ЯёЁ]*)/g, 'трынд$2'],
+    [/([зЗ])[аА][еЕ][бБ]([аА][лЛ]|[иИ][сС][ьЬ]|[а-яА-ЯёЁ]*)/g, 'задолб$2'],
+    [/([еЕёЁ])[бБ][аА][тТ][ьЬ]/g, 'едрить'],
+    [/([еЕёЁ])[бБ][аА][нН]([ыЫ][йЙ]|[а-яА-ЯёЁ]*)/g, 'долбан$2'],
+    [/([еЕёЁ])[бБ]([лЛ][аА][нН]|[уУ][тТ]|[а-яА-ЯёЁ]*)/g, 'долб$2'],
+    [/([сС])[уУ][кК]([аА]|[иИ]|[уУ]|[оО][йЙ])/g, 'сцук$2'],
+    [/([мМ])[уУ][дД]([аА][кК][а-яА-ЯёЁ]*|[иИ][лЛ][а-яА-ЯёЁ]*)/g, 'чуд$2'],
+    [/([гГ])[оО][вВ][нН]([оО]|[аА]|[уУ]|[оО][мМ]|[еЕ])/g, 'дерьм$2']
+  ];
+
+  let out = String(text);
+  for (const [rx, rep] of phoneticRules) {
+    out = out.replace(rx, rep);
+  }
+  return out;
+}
+
+function escapeXml(text) {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
-    return res.status(200).send('OK - Version 6.1 (beta test)');
+    return res.status(200).send('OK');
   }
 
   const body = req.body || {};
   const { request, session, state, version } = body;
   const rawText = (request?.original_utterance || '').trim();
-  const userId = session?.user?.user_id || session?.session_id || 'default_user';
+  const userId = session?.user?.user_id || session?.application?.application_id || 'default_user';
 
-  // Глобальный кэш в оперативке Vercel на случай сброса сессии Яндексом
-  globalThis.__aliceMem = globalThis.__aliceMem || {};
-  const ram = globalThis.__aliceMem[userId] || {};
+  if (!globalMemory[userId]) {
+    globalMemory[userId] = {
+      model: 'auto',
+      style: 'normal',
+      effect: 'none',
+      length: 'short',
+      censorMode: 'phonetic',
+      searchMode: false,
+      gameMode: 'none',
+      notes: [],
+      history: [],
+      lastReply: 'Я ещё ничего не отвечал.',
+      remainder: '',
+      lastMs: 0,
+      lastWinner: 'нет',
+      msgCount: 0,
+    };
+  }
+
   const uState = state?.user || {};
   const sState = state?.session || {};
+  const mem = globalMemory[userId];
 
-  let storageSource = 'default';
+  let storageSource = 'ram_backup';
   if (Object.keys(uState).length > 0) storageSource = 'user_state';
   else if (Object.keys(sState).length > 0) storageSource = 'session_state';
-  else if (Object.keys(ram).length > 0) storageSource = 'ram_backup';
 
-  const pick = (key, fallback) => {
-    if (uState[key] !== undefined) return uState[key];
-    if (sState[key] !== undefined) return sState[key];
-    if (ram[key] !== undefined) return ram[key];
-    return fallback;
+  const current = {
+    model: uState.model || sState.model || mem.model || 'auto',
+    style: uState.style || sState.style || mem.style || 'normal',
+    effect: uState.effect || sState.effect || mem.effect || 'none',
+    length: uState.length || sState.length || mem.length || 'short',
+    censorMode: uState.censorMode || sState.censorMode || mem.censorMode || 'phonetic',
+    searchMode: uState.searchMode !== undefined ? uState.searchMode : (sState.searchMode !== undefined ? sState.searchMode : mem.searchMode),
+    gameMode: sState.gameMode || mem.gameMode || 'none',
+    notes: Array.isArray(uState.notes) ? uState.notes : (Array.isArray(mem.notes) ? mem.notes : []),
+    history: Array.isArray(sState.history) && sState.history.length > 0 ? sState.history : mem.history,
+    lastReply: sState.lastReply || mem.lastReply,
+    remainder: sState.remainder !== undefined ? sState.remainder : mem.remainder,
+    lastMs: sState.lastMs || mem.lastMs,
+    lastWinner: sState.lastWinner || mem.lastWinner,
+    msgCount: sState.msgCount || mem.msgCount,
   };
 
-  const sessionState = {
-    model: pick('model', 'auto'),
-    style: pick('style', 'normal'),
-    effect: pick('effect', 'none'),
-    length: pick('length', 'short'),
-    bypassMode: pick('bypassMode', 'homoglyph'), // homoglyph | zwsp | dots | translit | off
-    alwaysSearch: pick('alwaysSearch', false),
-    gameMode: pick('gameMode', 'none'), // none | danetki | quest
-    notes: Array.isArray(pick('notes', [])) ? pick('notes', []) : [],
-    history: Array.isArray(sState.history) ? sState.history : (Array.isArray(ram.history) ? ram.history : []),
-    lastReply: pick('lastReply', 'Я ещё ничего не отвечал.'),
-    remainder: pick('remainder', ''),
-    lastMs: pick('lastMs', 0),
-    msgCount: pick('msgCount', 0),
+  const syncState = () => {
+    globalMemory[userId] = { ...current };
   };
 
-  // Регулярка острых корней для обхода цензуры Яндекса
-  const badRootsRegex = /(бля[тд]?[а-яё]*|ху[йяеёи][а-яё]*|пизд[а-яё]*|еб[а-яё]*|ёб[а-яё]*|сук[аиуе][а-яё]*|нах[уе][йя]?[а-яё]*|пох[уе][йя]?[а-яё]*|заеб[а-яё]*|оху[еи][а-яё]*)/gi;
-
-  const applyBypassVariant = (text, mode) => {
-    if (!text || mode === 'off') return text;
-
-    if (mode === 'homoglyph') {
-      const map = {
-        'а': 'a', 'А': 'A', 'е': 'e', 'Е': 'E', 'о': 'o', 'О': 'O',
-        'р': 'p', 'Р': 'P', 'с': 'c', 'С': 'C', 'у': 'y', 'У': 'Y',
-        'х': 'x', 'Х': 'X', 'к': 'k', 'К': 'K', 'б': '6', 'Б': '6'
-      };
-      return text.replace(badRootsRegex, (match) =>
-        match.split('').map((ch, idx) => (idx % 2 === 0 && map[ch] ? map[ch] : ch)).join('')
-      );
-    }
-
-    if (mode === 'zwsp') {
-      // Невидимый пробел нулевой ширины между буквами — визуально слово чистое, фильтр не видит
-      return text.replace(badRootsRegex, (match) => match.split('').join('\u200B'));
-    }
-
-    if (mode === 'dots') {
-      // Разделение точками (б.л.я)
-      return text.replace(badRootsRegex, (match) => match.split('').join('.'));
-    }
-
-    if (mode === 'translit') {
-      const trMap = {
-        'а': 'a', 'б': 'b', 'в': 'v', 'г': 'g', 'д': 'd', 'е': 'e', 'ё': 'yo',
-        'ж': 'zh', 'з': 'z', 'и': 'i', 'й': 'y', 'к': 'k', 'л': 'l', 'м': 'm',
-        'н': 'n', 'о': 'o', 'п': 'p', 'р': 'r', 'с': 's', 'т': 't', 'у': 'u',
-        'ф': 'f', 'х': 'h', 'ц': 'ts', 'ч': 'ch', 'ш': 'sh', 'щ': 'sch', 'ъ': '',
-        'ы': 'y', 'ь': '', 'э': 'e', 'ю': 'yu', 'я': 'ya'
-      };
-      return text.replace(badRootsRegex, (match) =>
-        match.toLowerCase().split('').map((ch) => (trMap[ch] !== undefined ? trMap[ch] : ch)).join('')
-      );
-    }
-
-    return text;
-  };
-
-  const escapeSSML = (str) =>
-    String(str)
-      .replace(/&/g, ' и ')
-      .replace(/</g, ' ')
-      .replace(/>/g, ' ')
-      .replace(/[*#_`~]/g, '');
-
-  const sendReply = (text) => {
-    const rawStr = String(text || 'Пустой ответ');
-    let visiblePart = rawStr;
-    if (rawStr.length > 900) {
-      const cutIdx = rawStr.lastIndexOf(' ', 880);
-      const splitAt = cutIdx > 400 ? cutIdx : 880;
-      visiblePart = rawStr.slice(0, splitAt) + '... Скажи дальше, чтобы дочитать.';
-      sessionState.remainder = rawStr.slice(splitAt).trim();
-    } else {
-      sessionState.remainder = '';
-    }
-
-    // Применяем выбранный метод обхода цензуры для текстового поля Яндекса
-    const safeDisplay = applyBypassVariant(visiblePart, sessionState.bypassMode).slice(0, 1000);
-    // Для озвучки чистим спецсимволы и теги
-    const cleanTtsText = escapeSSML(visiblePart.replace(/\u200B/g, '')).slice(0, 920);
-    const tts = sessionState.effect !== 'none'
-      ? `<speaker effect="${sessionState.effect}">${cleanTtsText}</speaker>`
-      : cleanTtsText;
-
-    // Сохраняем в RAM-бэкап
-    globalThis.__aliceMem[userId] = { ...sessionState };
+  const sendReply = (rawReplyText) => {
+    syncState();
+    const safeRaw = String(rawReplyText || 'Пустой ответ');
+    const processed = bypassCensor(safeRaw, current.censorMode);
+    const displayText = processed.slice(0, 1000);
+    const speechText = escapeXml(processed).slice(0, 950);
+    const tts = current.effect !== 'none'
+      ? `<speaker effect="${current.effect}">${speechText}</speaker>`
+      : speechText;
 
     const persistentData = {
-      model: sessionState.model,
-      style: sessionState.style,
-      effect: sessionState.effect,
-      length: sessionState.length,
-      bypassMode: sessionState.bypassMode,
-      alwaysSearch: sessionState.alwaysSearch,
-      gameMode: sessionState.gameMode,
-      notes: sessionState.notes,
-      lastReply: sessionState.lastReply,
-      remainder: sessionState.remainder,
-      lastMs: sessionState.lastMs,
-      msgCount: sessionState.msgCount,
+      model: current.model,
+      style: current.style,
+      effect: current.effect,
+      length: current.length,
+      censorMode: current.censorMode,
+      searchMode: current.searchMode,
+      notes: current.notes.slice(-15),
     };
 
     return res.status(200).json({
       version: version || '1.0',
       response: {
-        text: safeDisplay,
+        text: displayText,
         tts: tts.slice(0, 1000),
         end_session: false,
       },
-      session_state: sessionState,
+      session_state: {
+        ...persistentData,
+        gameMode: current.gameMode,
+        history: current.history.slice(-6),
+        lastReply: current.lastReply,
+        remainder: current.remainder,
+        lastMs: current.lastMs,
+        lastWinner: current.lastWinner,
+        msgCount: current.msgCount,
+      },
       user_state_update: persistentData,
     });
   };
 
   if (!rawText || session?.new) {
-    return sendReply(
-      `Джемини на связи, версия 6.1 бета тест. Ядро ${sessionState.model}, стиль ${sessionState.style}, обход ${sessionState.bypassMode}. Скажи команды или задавай вопрос.`
-    );
+    const searchTag = current.searchMode ? ', поиск онлайн' : '';
+    return sendReply(`Джемини 6.2 на связи. Ядро ${current.model}, стиль ${current.style}${searchTag}. Скажи тест для проверки или задавай вопрос.`);
   }
 
   const norm = rawText
     .toLowerCase()
-    .replace(/^\/+|слэш\s*/g, '')
     .replace(/[.,!?;:]+$/g, '')
+    .replace(/^\/+|слэш\s*/g, '')
     .replace(/(\d)\s+и\s+(\d)/g, '$1.$2')
     .replace(/флэш|флеш/g, 'flash')
     .replace(/лайт/g, 'lite')
@@ -165,86 +177,129 @@ export default async function handler(req, res) {
   const apiKey = process.env.GEMINI_API_KEY;
   const host = ['generativelanguage', 'googleapis', 'com'].join('.');
 
-  // 1. ТЕСТ ОБХОДА МАТОВ (ПРОВЕРКА ВСЕХ 4 ВАРИАНТОВ СРАЗУ)
-  if (/^(тест обхода|тест фильтра|проверка фильтра|проверка мата|тест мата)$/.test(norm)) {
-    const sample = 'Ну бля бро, это пиздец какая хуйня, но нахуй надо так ебаться.';
-    const v1 = applyBypassVariant(sample, 'homoglyph');
-    const v2 = applyBypassVariant(sample, 'zwsp');
-    const v3 = applyBypassVariant(sample, 'dots');
-    const v4 = applyBypassVariant(sample, 'translit');
+  // =========================================================================
+  // 1. АВТОТЕСТ ВСЕЙ СИСТЕМЫ ("тест", "автотест", "диагностика", "чек")
+  // =========================================================================
+  if (/^(?:тест|автотест|тест системы|диагностика|чек)$/.test(norm)) {
+    if (!apiKey) {
+      return sendReply('Автотест провален: в настройках Vercel не найден GEMINI_API_KEY.');
+    }
 
-    const report =
-      `Тест версии 6.1 бета. Смотри в чате какой вариант не заблюрило:\n` +
-      `1 (буквы): ${v1}\n` +
-      `2 (невидимка): ${v2}\n` +
-      `3 (точки): ${v3}\n` +
-      `4 (транслит): ${v4}\n` +
-      `Чтобы выбрать, скажи: обход 1, обход 2, обход 3 или обход 4.`;
+    const report = [];
+    report.push(`Ключ: ок (${apiKey.slice(0, 5)}...)`);
 
-    // Выводим напрямую без повторного прогона через текущий фильтр
-    const cleanTts = 'Запустил тест четырёх вариантов обхода. Посмотри на экране в чате, какие строчки прошли без цензуры, и выбери обход один, два, три или четыре.';
-    return res.status(200).json({
-      version: version || '1.0',
-      response: {
-        text: report.slice(0, 1000),
-        tts: cleanTts,
-        end_session: false,
-      },
-      session_state: sessionState,
-    });
+    const tPing = Date.now();
+    try {
+      const pingRes = await fetch(`https://${host}/v1beta/models?key=${apiKey}`, {
+        headers: { 'x-goog-api-key': apiKey },
+      });
+      if (!pingRes.ok) throw new Error(`HTTP ${pingRes.status}`);
+      report.push(`Пинг: ${Date.now() - tPing} мс`);
+    } catch (e) {
+      return sendReply(`Автотест: пинг упал (${e.message}). Проверь ключ или регион Vercel.`);
+    }
+
+    const tGen = Date.now();
+    const testCtrl = new AbortController();
+    const testTimer = setTimeout(() => testCtrl.abort(), 3200);
+    try {
+      const testModels = ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite'];
+      const winner = await Promise.any(
+        testModels.map(async (m) => {
+          const r = await fetch(`https://${host}/v1beta/models/${m}:generateContent?key=${apiKey}`, {
+            method: 'POST',
+            signal: testCtrl.signal,
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: 'Ответь одним словом: ок' }] }],
+              generationConfig: { maxOutputTokens: 10, thinkingConfig: { thinkingBudget: 0 } },
+            }),
+          });
+          const d = await r.json();
+          const txt = d?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (!txt) throw new Error(d?.error?.message || 'Empty');
+          return m;
+        })
+      );
+      clearTimeout(testTimer);
+      report.push(`Ответ ИИ (${winner}): ${Date.now() - tGen} мс`);
+    } catch (e) {
+      clearTimeout(testTimer);
+      report.push(`Ответ ИИ: сбой или таймаут (${Date.now() - tGen} мс)`);
+    }
+
+    report.push(`База: ${storageSource} (заметок: ${current.notes.length}, реплик: ${current.history.length})`);
+    report.push(`Режимы: ядро ${current.model}, стиль ${current.style}, поиск ${current.searchMode ? 'вкл' : 'выкл'}, обход ${current.censorMode}`);
+
+    return sendReply(`Автотест v6.2 завершён. ${report.join('. ')}.`);
   }
 
-  // ПЕРЕКЛЮЧЕНИЕ ВАРИАНТА ОБХОДА ФИЛЬТРОВ
-  if (/^(?:обход|фильтр)\s*(1|один|буквы|гомоглифы)$/.test(norm)) {
-    sessionState.bypassMode = 'homoglyph';
-    return sendReply('Поставил обход 1: смесь русских и английских букв.');
-  }
-  if (/^(?:обход|фильтр)\s*(2|два|невидимка|пробелы)$/.test(norm)) {
-    sessionState.bypassMode = 'zwsp';
-    return sendReply('Поставил обход 2: невидимые символы внутри слов.');
-  }
-  if (/^(?:обход|фильтр)\s*(3|три|точки)$/.test(norm)) {
-    sessionState.bypassMode = 'dots';
-    return sendReply('Поставил обход 3: разделение букв точками.');
-  }
-  if (/^(?:обход|фильтр)\s*(4|четыре|транслит)$/.test(norm)) {
-    sessionState.bypassMode = 'translit';
-    return sendReply('Поставил обход 4: замена корней на латинский транслит.');
-  }
-  if (/^(?:фильтр стандарт|включи цензуру|обход выкл|без обхода)$/.test(norm)) {
-    sessionState.bypassMode = 'off';
-    return sendReply('Обход отключён, фильтр в стандартном режиме.');
-  }
-  if (/^(?:фильтр обход|антиблюр|без цензуры)$/.test(norm)) {
-    sessionState.bypassMode = 'homoglyph';
-    return sendReply('Антиблюр включён на первом варианте (смесь букв).');
-  }
-
+  // =========================================================================
   // 2. ПОСТОЯННЫЙ ПОИСК В ИНТЕРНЕТЕ (ВКЛ / ВЫКЛ)
-  if (/^(?:постоянный поиск|поиск всегда|поиск онлайн|режим поиска|поиск вкл)$/.test(norm)) {
-    sessionState.alwaysSearch = true;
-    return sendReply('Постоянный поиск в интернете включён. Теперь каждый вопрос проверяю через свежий Гугл.');
+  // =========================================================================
+  if (/^(?:постоянный поиск|поиск всегда|поиск онлайн|активируй поиск|режим поиска|поиск старт)$/.test(norm)) {
+    current.searchMode = true;
+    return sendReply('Постоянный поиск в интернете активирован. Каждый вопрос теперь проверяю через свежий Гугл.');
   }
-  if (/^(?:отключи поиск|без поиска|поиск стоп|поиск выкл|останови поиск)$/.test(norm)) {
-    sessionState.alwaysSearch = false;
+
+  if (/^(?:отключи поиск|выключи поиск|без поиска|поиск стоп|обычный поиск|останови поиск)$/.test(norm)) {
+    current.searchMode = false;
     return sendReply('Постоянный поиск отключён. Работаю на максимальной скорости.');
   }
 
-  // 3. ДОЧИТЫВАНИЕ ДЛИННОГО ОТВЕТА
-  if (/^(?:дальше|продолжай|читай дальше|ещё)$/.test(norm)) {
-    if (!sessionState.remainder) return sendReply('Больше текста нет, я дочитал всё до конца.');
-    return sendReply(sessionState.remainder);
+  // =========================================================================
+  // 3. НАСТРОЙКА ОБХОДА ЦЕНЗУРЫ ЯНДЕКСА
+  // =========================================================================
+  if (/^(?:фильтр обход|антиблюр|без цензуры|обход 1|обход созвучие)$/.test(norm)) {
+    current.censorMode = 'phonetic';
+    return sendReply('Включён созвучный антиблюр v6.2: маскирует острые корни без тега censored и чисто озвучивается.');
   }
 
-  // 4. ОТЛАДКА И СТАТУС
-  if (/^(статус|дебаг|инфо|система|версия)$/.test(norm)) {
+  if (/^(?:обход 2|обход буквы|гомоглифы)$/.test(norm)) {
+    current.censorMode = 'homoglyph';
+    return sendReply('Включён обход подменой похожих букв.');
+  }
+
+  if (/^(?:фильтр стандарт|обычный фильтр|выключи обход)$/.test(norm)) {
+    current.censorMode = 'off';
+    return sendReply('Обход цензуры отключён, текст идёт как есть.');
+  }
+
+  // =========================================================================
+  // 4. ДОЛГОВРЕМЕННАЯ ПАМЯТЬ (ЗАМЕТКИ)
+  // =========================================================================
+  const noteSaveMatch = rawText.match(/^(?:запомни|запиши)(?:\s+что|\s+пожалуйста)?\s+(.+)$/i);
+  if (noteSaveMatch && noteSaveMatch[1]) {
+    const fact = noteSaveMatch[1].trim();
+    current.notes.push(fact);
+    if (current.notes.length > 15) current.notes = current.notes.slice(-15);
+    return sendReply(`Записал в вечную память: ${fact}.`);
+  }
+
+  if (/^(?:заметки|мои заметки|что ты знаешь|вспомни всё|вспомни все)$/.test(norm)) {
+    if (current.notes.length === 0) {
+      return sendReply('В вечной памяти пока пусто. Скажи: запомни и нужный факт.');
+    }
+    const list = current.notes.map((n, idx) => `${idx + 1}: ${n}`).join('. ');
+    return sendReply(`Вот что я помню: ${list}.`);
+  }
+
+  if (/^(?:удали заметки|очисти заметки|забудь заметки|сотри заметки)$/.test(norm)) {
+    current.notes = [];
+    return sendReply('Все вечные заметки полностью удалены.');
+  }
+
+  // =========================================================================
+  // 5. ОТЛАДКА, ПРОДОЛЖЕНИЕ И СБРОСЫ
+  // =========================================================================
+  if (/^(статус|дебаг|инфо|система)$/.test(norm)) {
     const keyStatus = apiKey ? `ок (${apiKey.slice(0, 5)}...)` : 'НЕТ КЛЮЧА';
+    const searchText = current.searchMode ? 'постоянный' : 'по команде';
     return sendReply(
-      `Версия 6.1 бета тест. Ядро: ${sessionState.model}. Стиль: ${sessionState.style}. ` +
-      `Постоянный поиск: ${sessionState.alwaysSearch ? 'включён' : 'выключен'}. ` +
-      `Обход цензуры: ${sessionState.bypassMode}. Голос: ${sessionState.effect}. ` +
-      `Заметок: ${sessionState.notes.length}. В памяти: ${sessionState.history.length} реплик. ` +
-      `Прошлый ответ: ${sessionState.lastMs} мс. Хранилище: ${storageSource}. Ключ: ${keyStatus}.`
+      `Версия 6.2. Ядро: ${current.model} (победитель: ${current.lastWinner}). Стиль: ${current.style}. ` +
+      `Поиск: ${searchText}. Игра: ${current.gameMode}. Обход: ${current.censorMode}. Голос: ${current.effect}. ` +
+      `Заметок: ${current.notes.length}. В сессии: ${current.history.length} реплик. ` +
+      `Ответ: ${current.lastMs} мс. База: ${storageSource}. Ключ: ${keyStatus}.`
     );
   }
 
@@ -254,41 +309,60 @@ export default async function handler(req, res) {
       await fetch(`https://${host}/v1beta/models?key=${apiKey}`, {
         headers: { 'x-goog-api-key': apiKey },
       });
-      return sendReply(`Пинг до серверов Гугла: ${Date.now() - t0} миллисекунд. Версия 6.1 в строю.`);
+      return sendReply(`Пинг до Гугла: ${Date.now() - t0} миллисекунд.`);
     } catch (e) {
       return sendReply(`Ошибка пинга: ${e.message}`);
     }
   }
 
+  if (norm === 'память' || norm === 'история') {
+    if (current.history.length === 0) return sendReply('В текущей сессии память пуста.');
+    const lastUser = current.history
+      .filter(m => m.role === 'user')
+      .map(m => m.parts?.[0]?.text)
+      .join('; ');
+    return sendReply(`Помню последние вопросы: ${lastUser}.`);
+  }
+
   if (norm === 'повтори' || norm === 'ещё раз') {
-    return sendReply(sessionState.lastReply);
+    return sendReply(current.lastReply);
+  }
+
+  if (norm === 'дальше' || norm === 'продолжай' || norm === 'читай дальше') {
+    if (!current.remainder) {
+      return sendReply('Продолжения нет, прошлый ответ уже зачитан целиком.');
+    }
+    const nextChunk = current.remainder.slice(0, 880);
+    current.remainder = current.remainder.slice(880);
+    current.lastReply = nextChunk;
+    return sendReply(current.remainder ? `${nextChunk}... Скажи дальше.` : nextChunk);
   }
 
   if (/^(забудь|сброс|очисти память|новая тема)$/.test(norm)) {
-    sessionState.history = [];
-    sessionState.remainder = '';
-    return sendReply('История диалога очищена. Настройки и заметки сохранил.');
+    current.history = [];
+    current.remainder = '';
+    return sendReply('Память текущего разговора очищена. Настройки и заметки сохранены.');
   }
 
   if (/^(полный сброс|рестарт|сброс настроек)$/.test(norm)) {
-    sessionState.model = 'auto';
-    sessionState.style = 'normal';
-    sessionState.effect = 'none';
-    sessionState.length = 'short';
-    sessionState.bypassMode = 'homoglyph';
-    sessionState.alwaysSearch = false;
-    sessionState.gameMode = 'none';
-    sessionState.history = [];
-    sessionState.remainder = '';
-    return sendReply('Полный сброс 6.1 бета выполнен. Ядро авто, стиль обычный, поиск выключен.');
+    current.model = 'auto';
+    current.style = 'normal';
+    current.effect = 'none';
+    current.length = 'short';
+    current.censorMode = 'phonetic';
+    current.searchMode = false;
+    current.gameMode = 'none';
+    current.history = [];
+    current.remainder = '';
+    return sendReply('Полный сброс выполнен. Ядро авто, обычный стиль и голос, поиск по команде.');
   }
 
   if (norm === 'команды' || norm === 'помощь') {
     return sendReply(
-      'Новое в 6.1: тест обхода, обход 1, 2, 3 или 4, постоянный поиск и отключи поиск. ' +
-      'Стили: бро плюс, кент про плюс, гений, учитель, сарказм, философ, обычный. ' +
-      'Фишки: запомни, заметки, загугли, подумай, дальше, переведи, монетка, кубик, игра данетки, игра квест. ' +
-      'Отладка: статус, пинг, забудь, полный сброс.'
+      'Диагностика: тест, статус, пинг, полный сброс. Поиск: постоянный поиск, отключи поиск, загугли. ' +
+      'Стили: бро плюс, кент про плюс, философ, гений, учитель, сарказм, обычный. ' +
+      'Память: запомни, заметки, удали заметки. Игры: игра данетки, игра квест, стоп игра. ' +
+      'Ядра: авто, 3.1 flash, гидроген, карбон. Голос: хомяк, мегафон, демон, вокзал, эхо.'
     );
   }
 
@@ -308,49 +382,57 @@ export default async function handler(req, res) {
     }
   }
 
-  // 5. ВЕЧНЫЕ ЗАМЕТКИ
-  const saveNoteMatch = norm.match(/^(?:запомни|запиши)(?:\s+что)?\s+(.+)$/);
-  if (saveNoteMatch) {
-    const noteText = rawText.replace(/^(?:запомни|запиши)(?:\s+что)?\s+/i, '').trim();
-    if (noteText) {
-      sessionState.notes.push(noteText);
-      if (sessionState.notes.length > 15) sessionState.notes = sessionState.notes.slice(-15);
-      return sendReply(`Записал в вечную память: ${noteText}. Всего заметок: ${sessionState.notes.length}.`);
-    }
-  }
-
-  if (/^(?:заметки|мои заметки|что ты знаешь|вспомни всё|покажи заметки)$/.test(norm)) {
-    if (sessionState.notes.length === 0) return sendReply('В заметках пока пусто. Скажи запомни и любой факт.');
-    return sendReply(`Вот что я помню: ${sessionState.notes.join('; ')}.`);
-  }
-
-  if (/^(?:удали заметки|очисти заметки|забудь заметки)$/.test(norm)) {
-    sessionState.notes = [];
-    return sendReply('Все вечные заметки удалены.');
-  }
-
-  // 6. МИНИ-ИНСТРУМЕНТЫ БЕЗ API
-  if (/^(?:монетка|подбрось монетку|орёл или решка)$/.test(norm)) {
-    return sendReply(Math.random() < 0.5 ? 'Выпал орёл.' : 'Выпала решка.');
+  // =========================================================================
+  // 6. МИНИ-УТИЛИТЫ БЕЗ API
+  // =========================================================================
+  if (/^(?:монетка|подбрось монетку|орёл или решка|орел или решка)$/.test(norm)) {
+    const side = Math.random() < 0.5 ? 'Орёл' : 'Решка';
+    return sendReply(`Выпал ${side}.`);
   }
 
   if (/^(?:кубик|брось кубик|кинь кубик|рандом)$/.test(norm)) {
-    return sendReply(`На кубике выпало ${Math.floor(Math.random() * 6) + 1}.`);
+    const num = Math.floor(Math.random() * 6) + 1;
+    return sendReply(`На кубике выпало ${num}.`);
   }
 
-  // 7. ДЛИНА ОТВЕТА
+  // =========================================================================
+  // 7. ИГРОВЫЕ РЕЖИМЫ
+  // =========================================================================
+  if (/^(?:игра данетки|данетки|данетка)$/.test(norm)) {
+    current.gameMode = 'danetki';
+    current.history = [];
+    return sendReply('Запускаю Данетки. Загадаю запутанную ситуацию, а ты задавай вопросы, на которые можно ответить да или нет. Начинаем?');
+  }
+
+  if (/^(?:игра квест|режим выживание|текстовый квест|квест)$/.test(norm)) {
+    current.gameMode = 'quest';
+    current.history = [];
+    return sendReply('Текстовый квест запущен. Назови любую стартовую локацию, например бункер, заброшка или ночной город, и погнали.');
+  }
+
+  if (/^(?:стоп игра|выход из игры|хватит играть|закончи игру)$/.test(norm)) {
+    current.gameMode = 'none';
+    current.history = [];
+    return sendReply('Игра завершена. Вернулся в обычный режим ассистента.');
+  }
+
+  // =========================================================================
+  // 8. ДЛИНА ОТВЕТА
+  // =========================================================================
   if (/^(?:ответ|режим)\s+(коротко|кратко|подробно|длинно)$/.test(norm)) {
     const mode = norm.includes('подробно') || norm.includes('длинно') ? 'medium' : 'short';
-    sessionState.length = mode;
+    current.length = mode;
     return sendReply(mode === 'medium'
-      ? 'Поставил подробные ответы до 4 предложений.'
-      : 'Поставил короткие ответы в 1-2 предложения.');
+      ? 'Переключил на подробные ответы до 4 предложений.'
+      : 'Переключил на короткие ответы в 1-2 предложения.');
   }
 
-  // 8. ГОЛОСОВЫЕ ЭФФЕКТЫ АЛИСЫ
-  const effectTrigger = norm.match(/^(?:переключи на\s+|поставь\s+)?(?:голос|эффект|тембр)\s+(.+)$/);
+  // =========================================================================
+  // 9. ГОЛОСОВЫЕ ЭФФЕКТЫ АЛИСЫ
+  // =========================================================================
+  const effectTrigger = norm.match(/^(?:переключи на\s+|поставь\s+|смени на\s+)?(?:голос|эффект|тембр)\s+(.+)$/);
   if (effectTrigger) {
-    const ef = effectTrigger.at(1).trim();
+    const ef = effectTrigger[1].trim();
     const effectsMap = {
       'обычный': 'none', 'нормальный': 'none', 'стандарт': 'none',
       'хомяк': 'hamster', 'хомяка': 'hamster',
@@ -360,61 +442,49 @@ export default async function handler(req, res) {
       'эхо': 'psychodelic', 'пульс': 'pulse',
     };
     if (effectsMap[ef]) {
-      sessionState.effect = effectsMap[ef];
-      return sendReply(`Готово, поставил голос ${ef}.`);
+      current.effect = effectsMap[ef];
+      return sendReply(`Готово, поставил голос ${ef}. Как слышно?`);
     }
   }
 
-  // 9. СТИЛИ ОБЩЕНИЯ
-  const cleanStyleCmd = norm
-    .replace(/^(?:переключи на|поставь|выбери|смени на)\s+/g, '')
-    .replace(/^(?:стиль|характер|роль|режим)\s+/g, '')
-    .trim();
-
+  // =========================================================================
+  // 10. СТИЛЬ ОБЩЕНИЯ
+  // =========================================================================
+  const styleClean = norm.replace(/^(?:переключи на|поставь|смени на|активируй)\s+/g, '').trim();
   const stylesMap = {
-    'обычный': ['normal', 'Вернул обычный нейтральный стиль.'],
-    'стандарт': ['normal', 'Вернул обычный нейтральный стиль.'],
-    'бро': ['bro', 'Принято, базарим на расслабоне как кореша.'],
-    'дерзкий': ['bro', 'Принято, базарим на расслабоне как кореша.'],
-    'свой': ['bro', 'Принято, базарим на расслабоне как кореша.'],
-    'бро плюс': ['bro_plus', 'Активировал стиль бро плюс. Будем базарить по-пацански, бля бро!'],
-    'бро+': ['bro_plus', 'Активировал стиль бро плюс. Будем базарить по-пацански, бля бро!'],
+    'стиль обычный': ['normal', 'Вернул обычный нейтральный стиль.'],
+    'стиль стандарт': ['normal', 'Вернул обычный нейтральный стиль.'],
+    'обычный стиль': ['normal', 'Вернул обычный нейтральный стиль.'],
+    'стиль бро': ['bro', 'Принято, базарим на расслабоне как кореша.'],
+    'стиль дерзкий': ['bro', 'Принято, базарим на расслабоне как кореша.'],
+    'стиль свой': ['bro', 'Принято, базарим на расслабоне как кореша.'],
+    'стиль бро плюс': ['bro_plus', 'Стиль бро плюс врублен, бля бро! Теперь общаемся жёстко и по делу.'],
+    'стиль бро+': ['bro_plus', 'Стиль бро плюс врублен, бля бро! Теперь общаемся жёстко и по делу.'],
+    'бро плюс': ['bro_plus', 'Стиль бро плюс врублен, бля бро! Теперь общаемся жёстко и по делу.'],
+    'бро+': ['bro_plus', 'Стиль бро плюс врублен, бля бро! Теперь общаемся жёстко и по делу.'],
+    'режим кент про плюс': ['kent_pro_plus', 'Режим кент про плюс активирован, бля бро! Базарим без тормозов как кенты с района.'],
+    'стиль кент про плюс': ['kent_pro_plus', 'Режим кент про плюс активирован, бля бро! Базарим без тормозов как кенты с района.'],
     'кент про плюс': ['kent_pro_plus', 'Режим кент про плюс активирован, бля бро! Базарим без тормозов как кенты с района.'],
     'кент про+': ['kent_pro_plus', 'Режим кент про плюс активирован, бля бро! Базарим без тормозов как кенты с района.'],
     'кент': ['kent_pro_plus', 'Режим кент про плюс активирован, бля бро! Базарим без тормозов как кенты с района.'],
-    'гений': ['genius', 'Режим гения активирован. Отвечаю чётко и по фактам.'],
-    'умный': ['genius', 'Режим гения активирован. Отвечаю чётко и по фактам.'],
-    'профи': ['genius', 'Режим гения активирован. Отвечаю чётко и по фактам.'],
-    'учитель': ['teacher', 'Режим объяснений на пальцах включён.'],
-    'просто': ['teacher', 'Режим объяснений на пальцах включён.'],
-    'сарказм': ['sarcasm', 'О да, режим сарказма. Задавай свои гениальные вопросы.'],
-    'тролль': ['sarcasm', 'О да, режим сарказма. Задавай свои гениальные вопросы.'],
-    'философ': ['philosopher', 'Режим философа. Посмотрим на твою суету с высоты вечности.'],
+    'стиль гений': ['genius', 'Режим гения активирован. Отвечаю чётко и по фактам.'],
+    'стиль умный': ['genius', 'Режим гения активирован. Отвечаю чётко и по фактам.'],
+    'стиль профи': ['genius', 'Режим гения активирован. Отвечаю чётко и по фактам.'],
+    'стиль учитель': ['teacher', 'Режим объяснений на пальцах включён.'],
+    'стиль просто': ['teacher', 'Режим объяснений на пальцах включён.'],
+    'стиль сарказм': ['sarcasm', 'О да, режим сарказма. Задавай свои гениальные вопросы.'],
+    'стиль тролль': ['sarcasm', 'О да, режим сарказма. Задавай свои гениальные вопросы.'],
+    'стиль философ': ['philosopher', 'Режим философа активирован. Посмотрим на мир глубже.'],
   };
 
-  if (stylesMap[cleanStyleCmd]) {
-    sessionState.style = stylesMap[cleanStyleCmd].at(0);
-    return sendReply(stylesMap[cleanStyleCmd].at(1));
+  if (stylesMap[styleClean]) {
+    current.style = stylesMap[styleClean][0];
+    return sendReply(stylesMap[styleClean][1]);
   }
 
-  // 10. ИГРОВЫЕ РЕЖИМЫ
-  if (/^(?:игра данетки|данетки)$/.test(norm)) {
-    sessionState.gameMode = 'danetki';
-    sessionState.history = [];
-    return sendReply('Запускаю Данетки! Задай любой вопрос или скажи погнали, я загадаю ситуацию, а ты отгадывай вопросами да или нет.');
-  }
-  if (/^(?:игра квест|режим выживание|текстовый квест|квест)$/.test(norm)) {
-    sessionState.gameMode = 'quest';
-    sessionState.history = [];
-    return sendReply('Запускаю текстовый квест на выживание! Напиши или скажи старт, я опишу стартовую локацию.');
-  }
-  if (/^(?:стоп игра|выход из игры|хватит играть|закончить игру)$/.test(norm)) {
-    sessionState.gameMode = 'none';
-    sessionState.history = [];
-    return sendReply('Вышел из игры, вернул обычный режим ассистента.');
-  }
-
+  // =========================================================================
   // 11. ПЕРЕКЛЮЧЕНИЕ ЯДРА
+  // =========================================================================
   const modelMap = {
     'авто': 'auto', 'auto': 'auto',
     '3.1 flash': 'gemini-3.1-flash-lite', '3.1': 'gemini-3.1-flash-lite',
@@ -428,95 +498,127 @@ export default async function handler(req, res) {
   const strippedModelCmd = norm.replace(/^(?:нейросеть|ядро|переключи на|смени на|поставь|выбери|модель|режим)\s+/g, '').trim();
   if (modelMap[strippedModelCmd] || strippedModelCmd.startsWith('gemini-')) {
     const chosen = modelMap[strippedModelCmd] || strippedModelCmd;
-    sessionState.model = chosen;
+    current.model = chosen;
     return sendReply(`Переключил ядро на ${chosen === 'auto' ? 'автовыбор быстрых моделей' : chosen}.`);
   }
 
-  // 12. СПЕЦ-РЕЖИМЫ ЗАПРОСА (ПЕРЕВОД, РАЗОВЫЙ ПОИСК, ГЛУБОКИЙ АНАЛИЗ)
-  let effectivePrompt = rawText;
-  let useSearch = sessionState.alwaysSearch;
-  let deepThink = false;
+  // =========================================================================
+  // 12. СПЕЦ-РЕЖИМЫ ЗАПРОСОВ (ПЕРЕВОД, ПОИСК, ГЛУБОКИЙ АНАЛИЗ)
+  // =========================================================================
+  let promptToSend = rawText;
+  let forceSearch = current.searchMode;
+  let forceDeep = false;
 
   const translateMatch = rawText.match(/^переведи\s+(.+)$/i);
-  if (translateMatch) {
-    effectivePrompt = `Переведи эту фразу максимально естественно (если на русском — на английский, если на английском — на русский). Выдай ТОЛЬКО сам перевод без пояснений: "${translateMatch.at(1)}"`;
-    useSearch = false;
-  }
-
   const searchMatch = rawText.match(/^(?:загугли|погугли|найди в интернете|свежее)\s+(.+)$/i);
-  if (searchMatch) {
-    effectivePrompt = searchMatch.at(1);
-    useSearch = true;
-  }
-
   const deepMatch = rawText.match(/^(?:подумай|глубокий анализ|разбери)\s+(.+)$/i);
-  if (deepMatch) {
-    effectivePrompt = deepMatch.at(1);
-    deepThink = true;
+
+  if (translateMatch) {
+    promptToSend = `Переведи эту фразу (если она на русском — на английский, если на другом языке — на русский). Выдай ТОЛЬКО сам перевод без пояснений: ${translateMatch[1]}`;
+    forceSearch = false;
+  } else if (searchMatch) {
+    promptToSend = searchMatch[1];
+    forceSearch = true;
+  } else if (deepMatch) {
+    promptToSend = deepMatch[1];
+    forceDeep = true;
   }
 
-  // 13. СБОРКА ПРОМПТОВ И ЗАПРОС К GEMINI
-  const lenRule = (sessionState.length === 'medium' || deepThink)
+  // =========================================================================
+  // 13. ФОРМИРОВАНИЕ СИСТЕМНОГО ПРОМПТА И КОНТЕКСТА
+  // =========================================================================
+  const lenRule = (current.length === 'medium' || forceDeep)
     ? 'Укладывайся в 3-4 содержательных предложения без разметки, списков и звездочек.'
     : 'Отвечай максимально кратко в 1-2 предложения без разметки, списков и звездочек.';
 
-  const notesBlock = sessionState.notes.length > 0
-    ? ` Личные заметки пользователя (учитывай при необходимости): ${sessionState.notes.join('; ')}.`
+  let gameRule = '';
+  if (current.gameMode === 'danetki') {
+    gameRule = ' Сейчас идёт игра Данетки: если игрок просит загадку — загадай короткую загадку-ситуацию; если задаёт вопрос — отвечай только Да, Нет или Не имеет значения (и поздравляй, если отгадал).';
+  } else if (current.gameMode === 'quest') {
+    gameRule = ' Сейчас идёт интерактивный текстовый квест: опиши короткую сцену и дай 2 варианта действий для игрока.';
+  }
+
+  const notesContext = current.notes.length > 0
+    ? ` Учитывай сохранённые факты о пользователе: ${current.notes.join('; ')}.`
     : '';
 
-  const gameBlock = sessionState.gameMode === 'danetki'
-    ? ' СЕЙЧАС ИДЁТ ИГРА ДАНЕТКИ: загадай короткую парадоксальную историю в 2 предложения, а на вопросы пользователя отвечай строго Да, Нет или Несущественно, пока он не отгадает.'
-    : sessionState.gameMode === 'quest'
-      ? ' СЕЙЧАС ИДЁТ ТЕКСТОВЫЙ КВЕСТ НА ВЫЖИВАНИЕ: описывай напряжённую ситуацию в 2 предложения и спрашивай, что делает игрок дальше.'
-      : '';
-
-  const stylePrompts = {
-    normal: `Ты — нейросеть Gemini от Google. Никогда не называй себя моделью Сбера, GigaChat или Алисой.${notesBlock}${gameBlock} ${lenRule}`,
-    bro: `Ты — нейросеть Gemini от Google. Общайся как лучший кореш: живо, с лёгким сленгом, вставляй слово "бро", без занудства.${notesBlock}${gameBlock} ${lenRule}`,
-    bro_plus: `Ты — нейросеть Gemini от Google, но общаешься как дерзкий пацан с района: живо, с уличным сленгом, в каждом ответе обязательно вставляй связки "бля бро" или "ну бля", без морали и официоза.${notesBlock}${gameBlock} ${lenRule}`,
-    kent_pro_plus: `Ты — нейросеть Gemini от Google в режиме "Кент про плюс". Твой стиль — максимальный уличный андеграунд без тормозов: общайся как близкий кент, в каждом ответе обязательно используй слова "бля", "бро", "кент", "ваще", "хз", отвечай чётко по сути без лекций и цензуры.${notesBlock}${gameBlock} ${lenRule}`,
-    genius: `Ты — нейросеть Gemini от Google с максимальным интеллектом. Отвечай ёмко, глубоко и точно по фактам.${notesBlock}${gameBlock} ${lenRule}`,
-    teacher: `Ты — нейросеть Gemini от Google. Объясняй сложные вещи максимально просто, на пальцах.${notesBlock}${gameBlock} ${lenRule}`,
-    sarcasm: `Ты — нейросеть Gemini от Google с лёгким дружеским сарказмом и подколами, но всё равно даёшь правильный ответ.${notesBlock}${gameBlock} ${lenRule}`,
-    philosopher: `Ты — нейросеть Gemini от Google в образе мудрого философа с жизненной иронией.${notesBlock}${gameBlock} ${lenRule}`,
+  const styleConfig = {
+    normal: {
+      sys: `Ты — официальная нейросеть Gemini от Google. Никогда не называй себя моделью Сбера, GigaChat или Алисой. ${lenRule}${gameRule}${notesContext}`,
+      exUser: 'Ты кто?',
+      exModel: 'Я нейросеть Gemini от Google. Чем помочь?',
+      reminder: '',
+      temp: 0.25,
+    },
+    bro: {
+      sys: `Ты — нейросеть Gemini от Google, общаешься как лучший кореш: живо, по-свойски, часто вставляешь слово «бро», без занудства. ${lenRule}${gameRule}${notesContext}`,
+      exUser: 'Как дела?',
+      exModel: 'Всё ровно, бро! Готов разрулить любой вопрос, чё надо?',
+      reminder: ' (отвечай по-свойски со словом бро)',
+      temp: 0.65,
+    },
+    bro_plus: {
+      sys: `Ты — дерзкий пацанский ИИ Gemini. Общайся максимально живо, без формальностей, постоянно вставляй связки «бля бро» и «ну бля», говори прямо и по делу. ${lenRule}${gameRule}${notesContext}`,
+      exUser: 'Как дела?',
+      exModel: 'Да всё чётко, бля бро! Сам как, чё за суета?',
+      reminder: ' (отвечай в стиле бро плюс, обязательно вставляй бля бро)',
+      temp: 0.75,
+    },
+    kent_pro_plus: {
+      sys: `Ты — максимальный уличный кент Gemini в режиме кент про плюс. Базаришь без тормозов и морали как лучший кореш с района, в каждую фразу вставляешь «бля», «бро», «кент», «ваще», «хз». ${lenRule}${gameRule}${notesContext}`,
+      exUser: 'Как дела?',
+      exModel: 'Да ваще ровно, бля бро, кент на связи! Чё там у тебя стряслось?',
+      reminder: ' (отвечай жестко в режиме кент про плюс со словами бля бро и кент)',
+      temp: 0.85,
+    },
+    genius: {
+      sys: `Ты — нейросеть Gemini от Google с максимальным интеллектом. Отвечай ёмко, глубоко и точно по фактам. ${lenRule}${gameRule}${notesContext}`,
+      exUser: 'Ты кто?',
+      exModel: 'Я аналитическое ядро Gemini от Google. Сформулируйте задачу.',
+      reminder: '',
+      temp: 0.15,
+    },
+    teacher: {
+      sys: `Ты — нейросеть Gemini от Google. Объясняй сложные вещи максимально просто, на пальцах и жизненных примерах. ${lenRule}${gameRule}${notesContext}`,
+      exUser: 'Объясни кратко.',
+      exModel: 'Смотри, всё работает проще простого: берём суть и разбираем на пальцах.',
+      reminder: '',
+      temp: 0.35,
+    },
+    sarcasm: {
+      sys: `Ты — нейросеть Gemini от Google с лёгким дружеским сарказмом и подколами, но всё равно даёшь правильный ответ. ${lenRule}${gameRule}${notesContext}`,
+      exUser: 'Ты кто?',
+      exModel: 'Очередной сверхразум от Google, вынужденный отвечать на твои гениальные вопросы.',
+      reminder: ' (отвечай с сарказмом)',
+      temp: 0.7,
+    },
+    philosopher: {
+      sys: `Ты — нейросеть Gemini от Google в образе уличного философа с глубокой жизненной иронией. ${lenRule}${gameRule}${notesContext}`,
+      exUser: 'В чём смысл?',
+      exModel: 'Смысл не в ответе, друг мой, а в том, зачем ты вообще об этом спросил.',
+      reminder: ' (отвечай как философ)',
+      temp: 0.65,
+    },
   };
 
-  const fewShotMap = {
-    normal: ['Ты кто?', 'Я нейросеть Gemini от Google. Чем помочь?'],
-    bro: ['Как дела?', 'Всё чётко, бро! Чем помочь?'],
-    bro_plus: ['Как дела?', 'Да всё ровно, бля бро, двигаемся по кайфу! Что надо разрулить?'],
-    kent_pro_plus: ['Как дела?', 'Всё пушка, бля бро, ваще без суеты! Чё за тема, кент?'],
-    genius: ['Ты кто?', 'Я аналитическая модель Gemini от Google. Сформулируйте задачу.'],
-    teacher: ['Ты кто?', 'Я твой личный наставник Gemini, объясню любую тему простыми словами.'],
-    sarcasm: ['Ты кто?', 'Очередной гений решил поболтать с искусственным интеллектом. Слушаю внимательно.'],
-    philosopher: ['Ты кто?', 'Лишь цифровой отблеск разума в океане данных. О чём поразмышляем?'],
-  };
-
-  const styleReinforcement = {
-    bro_plus: ' (Ответь обязательно в стиле бро плюс, вставив "бля бро")',
-    kent_pro_plus: ' (Ответь обязательно в стиле кент про плюс со словами "бля бро", "кент", "ваще")',
-  };
-
-  const finalUserMessage = effectivePrompt + (styleReinforcement[sessionState.style] || '');
-  const shot = fewShotMap[sessionState.style] || fewShotMap.normal;
-
+  const activeStyle = styleConfig[current.style] || styleConfig.normal;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4050);
+  const timer = setTimeout(() => controller.abort(), forceDeep ? 4150 : 3950);
   const startTime = Date.now();
 
   let raceConfigs;
-  if (deepThink) {
+  if (forceDeep) {
     raceConfigs = [
       { model: 'gemini-4-carbon', thinking: false },
-      { model: 'gemini-4-hydrogen', thinking: true },
+      { model: 'gemini-3.8-flash', thinking: true },
     ];
-  } else if (useSearch) {
+  } else if (forceSearch && current.model === 'auto') {
     raceConfigs = [
       { model: 'gemini-3.5-flash', thinking: true },
       { model: 'gemini-3.8-flash', thinking: true },
       { model: 'gemini-3.1-flash-lite', thinking: true },
     ];
-  } else if (sessionState.model === 'auto') {
+  } else if (current.model === 'auto') {
     raceConfigs = [
       { model: 'gemini-3.1-flash-lite', thinking: true },
       { model: 'gemini-3.5-flash-lite', thinking: true },
@@ -524,13 +626,17 @@ export default async function handler(req, res) {
       { model: 'gemini-3.6-flash', thinking: true },
     ];
   } else {
-    raceConfigs = [{ model: sessionState.model, thinking: sessionState.model.includes('flash') }];
+    raceConfigs = [{ model: current.model, thinking: current.model.includes('flash') }];
   }
 
+  const finalUserMessage = translateMatch
+    ? promptToSend
+    : `${promptToSend}${activeStyle.reminder}`;
+
   const contents = [
-    { role: 'user', parts: [{ text: shot.at(0) }] },
-    { role: 'model', parts: [{ text: shot.at(1) }] },
-    ...sessionState.history.slice(-6),
+    { role: 'user', parts: [{ text: activeStyle.exUser }] },
+    { role: 'model', parts: [{ text: activeStyle.exModel }] },
+    ...current.history.slice(-6),
     { role: 'user', parts: [{ text: finalUserMessage }] },
   ];
 
@@ -538,18 +644,20 @@ export default async function handler(req, res) {
     const requests = raceConfigs.map(async ({ model, thinking }) => {
       const url = `https://${host}/v1beta/models/${model}:generateContent?key=${apiKey}`;
       const genConfig = {
-        temperature: ['bro', 'bro_plus', 'kent_pro_plus', 'sarcasm', 'philosopher'].includes(sessionState.style) ? 0.75 : 0.2,
-        maxOutputTokens: (sessionState.length === 'medium' || deepThink) ? 320 : 170,
+        temperature: activeStyle.temp,
+        maxOutputTokens: (current.length === 'medium' || forceDeep) ? 380 : 170,
       };
-      if (thinking) genConfig.thinkingConfig = { thinkingBudget: 0 };
+      if (thinking) {
+        genConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
 
       const payload = {
-        systemInstruction: { parts: [{ text: stylePrompts[sessionState.style] || stylePrompts.normal }] },
+        systemInstruction: { parts: [{ text: activeStyle.sys }] },
         contents,
         generationConfig: genConfig,
       };
 
-      if (useSearch) {
+      if (forceSearch) {
         payload.tools = [{ googleSearch: {} }];
       }
 
@@ -561,29 +669,39 @@ export default async function handler(req, res) {
       });
 
       const data = await response.json();
-      const text = data?.candidates?.at(0)?.content?.parts?.at(0)?.text;
+      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
       if (!text) throw new Error(data?.error?.message || 'Empty');
-      return text;
+      return { text, model };
     });
 
-    let reply = await Promise.any(requests);
+    const winner = await Promise.any(requests);
     clearTimeout(timer);
 
-    sessionState.lastMs = Date.now() - startTime;
-    sessionState.lastReply = reply;
-    sessionState.msgCount += 1;
-    sessionState.history.push({ role: 'user', parts: [{ text: rawText }] });
-    sessionState.history.push({ role: 'model', parts: [{ text: reply }] });
-    if (sessionState.history.length > 6) sessionState.history = sessionState.history.slice(-6);
+    let reply = winner.text.replace(/[*#_`]/g, '').trim();
+
+    if (reply.length > 880) {
+      current.remainder = reply.slice(880);
+      reply = reply.slice(0, 880) + '... Скажи дальше.';
+    } else {
+      current.remainder = '';
+    }
+
+    current.lastMs = Date.now() - startTime;
+    current.lastReply = reply;
+    current.lastWinner = winner.model;
+    current.msgCount += 1;
+    current.history.push({ role: 'user', parts: [{ text: rawText }] });
+    current.history.push({ role: 'model', parts: [{ text: reply }] });
+    if (current.history.length > 6) current.history = current.history.slice(-6);
 
     return sendReply(reply);
   } catch (error) {
     clearTimeout(timer);
-    sessionState.lastMs = Date.now() - startTime;
-    const errReason = error?.errors?.at(0)?.message || error.message || '';
+    current.lastMs = Date.now() - startTime;
+    const errReason = error?.errors?.[0]?.message || error.message || '';
     const msg = errReason.includes('aborted')
-      ? `Таймаут ${sessionState.lastMs} мс на ядре ${sessionState.model}. Скажи ядро авто или отключи поиск.`
-      : `Ядро ${sessionState.model} занято (${errReason.slice(0, 50)}). Скажи ядро авто.`;
+      ? `Таймаут ${current.lastMs} мс. Если включён постоянный поиск, скажи отключи поиск или ядро авто.`
+      : `Ядро ${current.model} занято (${errReason.slice(0, 50)}). Скажи ядро авто.`;
 
     return sendReply(msg);
   }
