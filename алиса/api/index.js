@@ -158,7 +158,9 @@ export default async function handler(req, res) {
 
   if (!rawText || session?.new) {
     const searchTag = current.searchMode ? ', поиск онлайн' : '';
-    return sendReply(`Джемини 6.3 на связи. Ядро ${current.model}, стиль ${current.style}${searchTag}. Скажи тест для проверки или задавай вопрос.`);
+    const styleLabels = { normal: 'обычный', bro: 'бро', bro_plus: 'бро плюс', kent_pro_plus: 'кент про плюс', genius: 'гений', teacher: 'учитель', sarcasm: 'сарказм', philosopher: 'философ' };
+    const styleLabel = styleLabels[current.style] || 'обычный';
+    return sendReply(`Джемини 6.3 на связи. Ядро ${current.model}, стиль ${styleLabel}${searchTag}. Скажи тест для проверки или задавай вопрос.`);
   }
 
   const norm = rawText
@@ -166,6 +168,11 @@ export default async function handler(req, res) {
     .replace(/[.,!?;:]+$/g, '')
     .replace(/^\/+|слэш\s*/g, '')
     .replace(/(\d)\s+и\s+(\d)/g, '$1.$2')
+    .replace(/три\s+и\s+(?:один|1)/g, '3.1')
+    .replace(/три\s+и\s+(?:пять|5)/g, '3.5')
+    .replace(/три\s+и\s+(?:шесть|6)/g, '3.6')
+    .replace(/три\s+и\s+(?:семь|7)/g, '3.7')
+    .replace(/три\s+и\s+(?:восемь|8)/g, '3.8')
     .replace(/флэш|флеш/g, 'flash')
     .replace(/лайт/g, 'lite')
     .replace(/гидроген|хайдроген/g, 'hydrogen')
