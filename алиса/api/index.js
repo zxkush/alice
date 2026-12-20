@@ -513,7 +513,7 @@ export default async function handler(req, res) {
   };
 
   const styleKeys = Object.keys(stylesMap).sort((a, b) => b.length - a.length);
-  const matchedStyle = styleKeys.find(key => styleClean === key || styleClean.includes(key));
+  const matchedStyle = styleKeys.find(key => styleClean === key);
   if (matchedStyle) {
     current.style = stylesMap[matchedStyle][0];
     return sendReply(stylesMap[matchedStyle][1]);
