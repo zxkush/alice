@@ -160,7 +160,7 @@ export default async function handler(req, res) {
     const searchTag = current.searchMode ? ', поиск онлайн' : '';
     const styleLabels = { normal: 'обычный', bro: 'бро', bro_plus: 'бро плюс', kent_pro_plus: 'кент про плюс', genius: 'гений', teacher: 'учитель', sarcasm: 'сарказм', philosopher: 'философ' };
     const styleLabel = styleLabels[current.style] || 'обычный';
-    return sendReply(`Джемини 6.3.1 Hotfix на связи. Ядро ${current.model}, стиль ${styleLabel}${searchTag}. Скажи тест для проверки или задавай вопрос.`);
+    return sendReply(`Джемини 6.4 на связи. Ядро ${current.model}, стиль ${styleLabel}${searchTag}. Скажи тест для проверки или задавай вопрос.`);
   }
 
   const norm = rawText
@@ -191,6 +191,78 @@ export default async function handler(req, res) {
   const apiKey = process.env.GEMINI_API_KEY;
   const host = ['generativelanguage', 'googleapis', 'com'].join('.');
 
+  // Vanilla Rust raid counts at full health; explosive-ammo values can vary by range and hit location.
+  const raidTargets = [
+    { name: 'деревянная дверь', aliases: ['деревянную дверь', 'деревянная дверь', 'деревянной двери', 'wooden door'], fireArrows: '50', c4: '1', rockets: '1', satchels: '2', explo: '18–19' },
+    { name: 'металлическая дверь', aliases: ['металлическую дверь', 'металлическая дверь', 'металлической двери', 'sheet metal door'], c4: '1', rockets: '2', satchels: '4', explo: '63' },
+    { name: 'гаражная дверь', aliases: ['гаражную дверь', 'гаражная дверь', 'гаражной двери', 'garage door'], c4: '2', rockets: '3', satchels: '9', explo: '150' },
+    { name: 'бронированная дверь', aliases: ['бронированную дверь', 'бронированная дверь', 'бронированной двери', 'armored door'], c4: '3', rockets: '5', satchels: '15', explo: '250' },
+    { name: 'деревянная стена', aliases: ['деревянную стену', 'деревянная стена', 'деревянной стены', 'wooden wall'], c4: '1', rockets: '2', satchels: '3', explo: '48–49' },
+    { name: 'каменная стена', aliases: ['каменную стену', 'каменная стена', 'каменной стены', 'stone wall'], c4: '2', rockets: '4', satchels: '10', explo: '182–185' },
+    { name: 'металлическая стена', aliases: ['металлическую стену', 'металлическая стена', 'металлической стены', 'sheet metal wall'], c4: '4', rockets: '8', satchels: '23', explo: '399–400' },
+    { name: 'бронированная стена', aliases: ['бронированную стену', 'бронированная стена', 'бронированной стены', 'armored wall'], c4: '8', rockets: '15', satchels: '46', explo: '798–799' },
+  ];
+
+  const raidQuestion = rawText.toLowerCase();
+  if (/(?:сколько|скок|нужно|надо|требуется)/i.test(raidQuestion)) {
+    const target = raidTargets.find(row => row.aliases.some(alias => raidQuestion.includes(alias)));
+    if (target) {
+      const fireArrowQuery = /(?:зажигательн\w* стрел\w*|огненн\w* стрел\w*|fire arrows?)/i.test(raidQuestion);
+      const c4Query = /\bc\s*4\b|с\s*4|си\s*4/i.test(raidQuestion);
+      const rocketQuery = /ракет\w*|\brockets?\b/i.test(raidQuestion);
+      const satchelQuery = /сатчел\w*|сумк\w*|\bsatchels?\b/i.test(raidQuestion);
+      const exploQuery = /(?:разрывн\w*|эксплозивн\w*|экспл\w*)\s+патрон\w*|\bexplo(?:sive)? ammo\b/i.test(raidQuestion);
+      const method = fireArrowQuery ? 'fireArrows' : c4Query ? 'c4' : rocketQuery ? 'rockets' : satchelQuery ? 'satchels' : exploQuery ? 'explo' : null;
+      if (method) {
+        const qty = target[method];
+        if (!qty) return sendReply(`Для цели «${target.name}» этого способа нет в таблице. Спроси про C4, ракеты, сатчелы или разрывные патроны.`);
+        const labels = { fireArrows: 'зажигательных стрел', c4: 'C4', rockets: 'ракет', satchels: 'сатчелов', explo: 'разрывных патронов' };
+        return sendReply(`На ${target.name} нужно ${qty} ${labels[method]}. Таблица для Rust vanilla и полной прочности; разрывные патроны могут отличаться по дальности.`);
+      }
+      return sendReply(`Для ${target.name}: C4 — ${target.c4}, ракеты — ${target.rockets}, сатчелы — ${target.satchels}, разрывные патроны — ${target.explo}${target.fireArrows ? `, зажигательные стрелы — ${target.fireArrows}` : ''}. Расчёт для Rust vanilla и полной прочности.`);
+    }
+  }
+
+  // Voice calculator: one arithmetic operation, parsed without eval.
+  const calcMatch = rawText.toLowerCase().match(/^(?:посчитай|сколько будет|вычисли)\s*(\d+(?:[.,]\d+)?)\s*(плюс|минус|умножить на|умножить|разделить на|разделить|[+*/-])\s*(\d+(?:[.,]\d+)?)$/);
+  if (calcMatch) {
+    const a = Number(calcMatch[1].replace(',', '.'));
+    const b = Number(calcMatch[3].replace(',', '.'));
+    const op = calcMatch[2];
+    const result = /^(?:плюс|\+)$/.test(op) ? a + b : /^(?:минус|-)$/.test(op) ? a - b : /^(?:умножить на|умножить|\*)$/.test(op) ? a * b : b === 0 ? null : a / b;
+    return sendReply(result === null ? 'На ноль делить нельзя.' : `Получается ${Number(result.toFixed(6))}.`);
+  }
+
+  // Unit converter for common length, mass, and volume units.
+  const convertMatch = rawText.toLowerCase().match(/^(?:конвертируй|пересчитай)\s+([\d.,]+)\s+(.+?)\s+в\s+(.+?)\s*[.!?]*$/);
+  if (convertMatch) {
+    const units = [
+      { base: 'м', aliases: ['м', 'метр', 'метра', 'метров', 'метры'], factor: 1 },
+      { base: 'м', aliases: ['км', 'километр', 'километра', 'километров', 'километры'], factor: 1000 },
+      { base: 'м', aliases: ['см', 'сантиметр', 'сантиметра', 'сантиметров', 'сантиметры'], factor: 0.01 },
+      { base: 'м', aliases: ['мм', 'миллиметр', 'миллиметра', 'миллиметров', 'миллиметры'], factor: 0.001 },
+      { base: 'г', aliases: ['г', 'грамм', 'грамма', 'граммов', 'граммы'], factor: 1 },
+      { base: 'г', aliases: ['кг', 'килограмм', 'килограмма', 'килограммов', 'килограммы'], factor: 1000 },
+      { base: 'л', aliases: ['л', 'литр', 'литра', 'литров', 'литры'], factor: 1 },
+      { base: 'л', aliases: ['мл', 'миллилитр', 'миллилитра', 'миллилитров', 'миллилитры'], factor: 0.001 },
+    ];
+    const from = units.find(u => u.aliases.includes(convertMatch[2].trim()));
+    const to = units.find(u => u.aliases.includes(convertMatch[3].trim()));
+    if (from && to && from.base === to.base) {
+      const value = Number(convertMatch[1].replace(',', '.')) * from.factor / to.factor;
+      return sendReply(`${Number(value.toFixed(6))} ${convertMatch[3].trim()}.`);
+    }
+    return sendReply('Пока перевожу длину, вес и объём: метры, километры, сантиметры, миллиметры, граммы, килограммы, литры и миллилитры.');
+  }
+
+  // Random choice from a voice-given list.
+  const chooseMatch = rawText.match(/^(?:выбери случайно|выбери наугад)\s+(.+)$/i);
+  if (chooseMatch) {
+    const options = chooseMatch[1].split(/\s+или\s+|[,;]/i).map(x => x.trim()).filter(Boolean);
+    if (options.length >= 2) return sendReply(`Выбираю: ${options[Math.floor(Math.random() * options.length)]}.`);
+    return sendReply('Назови хотя бы два варианта через «или».');
+  }
+
   // =========================================================================
   // 1. АВТОТЕСТ ВСЕЙ СИСТЕМЫ ("тест", "автотест", "диагностика", "чек")
   // =========================================================================
@@ -200,11 +272,11 @@ export default async function handler(req, res) {
     }
 
     const report = [];
-    report.push(`Ключ: ок (${apiKey.slice(0, 5)}...)`);
+    report.push('Ключ: найден в настройках');
 
     const tPing = Date.now();
     try {
-      const pingRes = await fetch(`https://${host}/v1beta/models?key=${apiKey}`, {
+      const pingRes = await fetch(`https://${host}/v1beta/models`, {
         headers: { 'x-goog-api-key': apiKey },
       });
       if (!pingRes.ok) throw new Error(`HTTP ${pingRes.status}`);
@@ -220,7 +292,7 @@ export default async function handler(req, res) {
       const testModels = ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite'];
       const winner = await Promise.any(
         testModels.map(async (m) => {
-          const r = await fetch(`https://${host}/v1beta/models/${m}:generateContent?key=${apiKey}`, {
+          const r = await fetch(`https://${host}/v1beta/models/${m}:generateContent`, {
             method: 'POST',
             signal: testCtrl.signal,
             headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
@@ -245,7 +317,7 @@ export default async function handler(req, res) {
     report.push(`База: ${storageSource} (заметок: ${current.notes.length}, реплик: ${current.history.length})`);
     report.push(`Режимы: ядро ${current.model}, стиль ${current.style}, поиск ${current.searchMode ? 'вкл' : 'выкл'}, обход ${current.censorMode}`);
 
-    return sendReply(`Автотест v6.3.1 Hotfix завершён. ${report.join('. ')}.`);
+    return sendReply(`Автотест v6.4 завершён. ${report.join('. ')}.`);
   }
 
   // =========================================================================
@@ -307,10 +379,10 @@ export default async function handler(req, res) {
   // 5. ОТЛАДКА, ПРОДОЛЖЕНИЕ И СБРОСЫ
   // =========================================================================
   if (/^(статус|дебаг|инфо|система)$/.test(norm)) {
-    const keyStatus = apiKey ? `ок (${apiKey.slice(0, 5)}...)` : 'НЕТ КЛЮЧА';
+    const keyStatus = apiKey ? 'настроен' : 'НЕТ КЛЮЧА';
     const searchText = current.searchMode ? 'постоянный' : 'по команде';
     return sendReply(
-      `Версия 6.3.1 Hotfix. Ядро: ${current.model} (победитель: ${current.lastWinner}). Стиль: ${current.style}. ` +
+      `Версия 6.4. Ядро: ${current.model} (победитель: ${current.lastWinner}). Стиль: ${current.style}. ` +
       `Поиск: ${searchText}. Игра: ${current.gameMode}. Обход: ${current.censorMode}. Голос: ${current.effect}. ` +
       `Заметок: ${current.notes.length}. В сессии: ${current.history.length} реплик. ` +
       `Ответ: ${current.lastMs} мс. База: ${storageSource}. Ключ: ${keyStatus}.`
@@ -320,7 +392,7 @@ export default async function handler(req, res) {
   if (norm === 'пинг' || norm === 'проверка связи') {
     const t0 = Date.now();
     try {
-      await fetch(`https://${host}/v1beta/models?key=${apiKey}`, {
+      await fetch(`https://${host}/v1beta/models`, {
         headers: { 'x-goog-api-key': apiKey },
       });
       return sendReply(`Пинг до Гугла: ${Date.now() - t0} миллисекунд.`);
@@ -382,7 +454,7 @@ export default async function handler(req, res) {
 
   if (norm === 'модели' || norm === 'список') {
     try {
-      const r = await fetch(`https://${host}/v1beta/models?key=${apiKey}`, {
+      const r = await fetch(`https://${host}/v1beta/models`, {
         headers: { 'x-goog-api-key': apiKey },
       });
       const d = await r.json();
@@ -686,7 +758,7 @@ export default async function handler(req, res) {
 
   try {
     const requests = raceConfigs.map(async ({ model, thinking }) => {
-      const url = `https://${host}/v1beta/models/${model}:generateContent?key=${apiKey}`;
+      const url = `https://${host}/v1beta/models/${model}:generateContent`;
       const genConfig = {
         temperature: activeStyle.temp,
         maxOutputTokens: (current.length === 'medium' || forceDeep) ? 380 : 170,
