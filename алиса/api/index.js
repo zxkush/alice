@@ -277,6 +277,7 @@ export default async function handler(req, res) {
     const tPing = Date.now();
     try {
       const pingRes = await fetch(`https://${host}/v1beta/models`, {
+      const pingRes = await fetch(`https://${host}/v1beta/models?key=${apiKey}`, {
         headers: { 'x-goog-api-key': apiKey },
       });
       if (!pingRes.ok) throw new Error(`HTTP ${pingRes.status}`);
@@ -293,6 +294,7 @@ export default async function handler(req, res) {
       const winner = await Promise.any(
         testModels.map(async (m) => {
           const r = await fetch(`https://${host}/v1beta/models/${m}:generateContent`, {
+          const r = await fetch(`https://${host}/v1beta/models/${m}:generateContent?key=${apiKey}`, {
             method: 'POST',
             signal: testCtrl.signal,
             headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
@@ -393,6 +395,7 @@ export default async function handler(req, res) {
     const t0 = Date.now();
     try {
       await fetch(`https://${host}/v1beta/models`, {
+      await fetch(`https://${host}/v1beta/models?key=${apiKey}`, {
         headers: { 'x-goog-api-key': apiKey },
       });
       return sendReply(`Пинг до Гугла: ${Date.now() - t0} миллисекунд.`);
@@ -455,6 +458,7 @@ export default async function handler(req, res) {
   if (norm === 'модели' || norm === 'список') {
     try {
       const r = await fetch(`https://${host}/v1beta/models`, {
+      const r = await fetch(`https://${host}/v1beta/models?key=${apiKey}`, {
         headers: { 'x-goog-api-key': apiKey },
       });
       const d = await r.json();
@@ -759,6 +763,7 @@ export default async function handler(req, res) {
   try {
     const requests = raceConfigs.map(async ({ model, thinking }) => {
       const url = `https://${host}/v1beta/models/${model}:generateContent`;
+      const url = `https://${host}/v1beta/models/${model}:generateContent?key=${apiKey}`;
       const genConfig = {
         temperature: activeStyle.temp,
         maxOutputTokens: (current.length === 'medium' || forceDeep) ? 380 : 170,
